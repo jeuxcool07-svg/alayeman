@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import android.text.Editable
+import android.text.InputType
 import android.text.TextWatcher
 import android.util.Log
 import android.view.Gravity
@@ -47,6 +48,7 @@ class MainActivity : Activity() {
     private var ecoute: Ecoute? = null
     private var ussd: Ussd? = null
     private var presse: Presse? = null
+    private var vigile: Vigile? = null
     private var uriPhoto: Uri? = null
     private lateinit var memoire: Memoire
     private lateinit var journal: Journal
@@ -204,6 +206,21 @@ class MainActivity : Activity() {
         }
     }
 
+    // Permissions pour que Vigile puisse décrocher automatiquement
+    private fun demanderPermissionsAppel() {
+        val listePermissions = mutableListOf(
+            Manifest.permission.READ_PHONE_STATE,
+            Manifest.permission.READ_CALL_LOG
+        )
+        if (Build.VERSION.SDK_INT >= 26) listePermissions.add(Manifest.permission.ANSWER_PHONE_CALLS)
+        val manquantes = listePermissions.filter {
+            checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (manquantes.isNotEmpty()) {
+            requestPermissions(manquantes.toTypedArray(), 5)
+        }
+    }
+
     // Envoie une consigne au cerveau avec le journal à jour
     private fun demanderAuCerveau(consigne: String) {
         val c = cerveau ?: return
@@ -227,7 +244,6 @@ class MainActivity : Activity() {
                 val brut = reponse.trim()
                 cerveau?.credit = brut.take(600)
                 journal.noter("CREDIT", "réponse reçue")
-                // La réponse exacte de Moov, pour que tu puisses la vérifier toi-même
                 dire("📩 Réponse de Moov :\n$brut")
                 demanderAuCerveau(
                     "Voici la réponse de mon code crédit. Dis-moi combien j'ai de crédit et de data, " +
@@ -263,7 +279,6 @@ class MainActivity : Activity() {
         )
     }
 
-    // Liste des montants quand aucun n'est donné
     private fun choisirMontantData() {
         val u = ussd ?: return
         val montants = u.montantsDisponibles()
@@ -299,6 +314,57 @@ class MainActivity : Activity() {
             journal.noter("PRESSE", "texte gardé en note")
         }
         demanderAuCerveau("Voici ce que je viens de copier. Résume-le et commente-le.")
+    }
+
+    // OUTIL 4 : numéros de confiance (pour le décrochage automatique)
+    private fun numerosDeConfiance() {
+        val v = vigile ?: return
+        val liste = v.numerosDeConfiance()
+        val texte = if (liste.isEmpty()) "Aucun numéro de confiance pour l'instant." else liste.joinToString("\n") { "• $it" }
+        AlertDialog.Builder(this)
+            .setTitle("Numéros de confiance")
+            .setMessage(texte)
+            .setPositiveButton("Ajouter") { _, _ -> ajouterNumeroConfiance() }
+            .setNeutralButton("Retirer") { _, _ -> retirerNumeroConfiance() }
+            .setNegativeButton("Fermer", null)
+            .show()
+    }
+
+    private fun ajouterNumeroConfiance() {
+        val v = vigile ?: return
+        val champ = EditText(this).apply {
+            hint = "Numéro de téléphone"
+            inputType = InputType.TYPE_CLASS_PHONE
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Ajouter un numéro de confiance")
+            .setView(champ)
+            .setPositiveButton("Ajouter") { _, _ ->
+                val numero = champ.text.toString().trim()
+                if (numero.isNotEmpty()) {
+                    v.ajouterNumero(numero)
+                    Toast.makeText(this, "Numéro ajouté", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Annuler", null)
+            .show()
+    }
+
+    private fun retirerNumeroConfiance() {
+        val v = vigile ?: return
+        val liste = v.numerosDeConfiance()
+        if (liste.isEmpty()) {
+            Toast.makeText(this, "Aucun numéro à retirer", Toast.LENGTH_SHORT).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Retirer quel numéro ?")
+            .setItems(liste.toTypedArray()) { _, quoi ->
+                v.retirerNumero(liste[quoi])
+                Toast.makeText(this, "Numéro retiré", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Annuler", null)
+            .show()
     }
 
     private fun envoyer() {
@@ -510,6 +576,7 @@ class MainActivity : Activity() {
                     "Notes du presse-papiers",
                     "Regarder (appareil photo)",
                     "Chercher (découverte)",
+                    "📞 Numéros de confiance",
                     "Effacer la conversation"
                 )
             ) { _, quoi ->
@@ -519,6 +586,7 @@ class MainActivity : Activity() {
                     2 -> afficherNotes()
                     3 -> regarder()
                     4 -> decouvrir()
+                    5 -> numerosDeConfiance()
                     else -> effacer()
                 }
             }
@@ -589,6 +657,7 @@ class MainActivity : Activity() {
         ecoute = Ecoute(this)
         ussd = Ussd(this)
         presse = Presse(this)
+        vigile = Vigile(this)
         memoire = Memoire(this)
         journal = Journal(this)
 
@@ -780,6 +849,7 @@ class MainActivity : Activity() {
         setContentView(racine)
         dire(ame.parler())
         lancerVeille()
+        demanderPermissionsAppel()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
